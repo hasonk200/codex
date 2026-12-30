@@ -19,7 +19,7 @@ test('PWA installation at GitHub Pages subpath: manifest, native prompt, fallbac
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const profile = mkdtempSync(join(tmpdir(), 'ontime-pwa-'));
-  const context = await chromium.launchPersistentContext(profile, { executablePath: '/usr/bin/chromium', args: ['--no-sandbox'], viewport: { width: 390, height: 844 } });
+  const context = await chromium.launchPersistentContext(profile, { executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox'], viewport: { width: 390, height: 844 } });
   const browser = context.browser();
   t.after(async () => { await context.close(); rmSync(profile, { recursive: true, force: true }); });
   const page = await context.newPage();

@@ -1143,10 +1143,13 @@ test('duplicate meals and invalid duration still show a readable error', async t
   assert.equal((await entityRevisions(page, 'meal')).length, 1);
 });
 
-async function openSyncPage(t) {
+async function openSyncPage(t, { now } = {}) {
   const uid = `regression-${randomUUID()}`;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-TW' });
   t.after(() => context.close());
+  // Outbox entries use the device clock when created. Set it before the
+  // initial job and any seeded revisions so a reload cannot put them in the future.
+  if (now) await context.addInitScript(value => { Date.now = () => Date.parse(value); }, now);
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
@@ -1237,7 +1240,7 @@ test('sleep timer reopens offline across midnight and uploads both actual revisi
 });
 
 test('workday association stays Monday through Tuesday sleep, offline reopening and cloud sync', async t => {
-  const {page,uid}=await openSyncPage(t);
+  const {page,uid}=await openSyncPage(t, { now: '2026-11-03T12:00:00-05:00' });
   await page.evaluate(async uid=>{
     const repo=new __ontimeTest.Repository(uid);
     try{
@@ -1248,7 +1251,6 @@ test('workday association stays Monday through Tuesday sleep, offline reopening 
       for(const [entityType,payload] of [['session',session],['sleep',sleep]])await repo.saveEntityRevision({entityType,entityId:payload.id,payload,baseParentIds:[]});
     }finally{await repo.close();}
   },uid);
-  await page.context().addInitScript(()=>{Date.now=()=>Date.parse('2026-11-03T12:00:00-05:00');});
   await page.reload();await page.getByRole('button',{name:'睡眠',exact:true}).click();
   await waitForPending(page,uid,0);
   await setDisconnected(page,uid,true);
