@@ -1143,10 +1143,13 @@ test('duplicate meals and invalid duration still show a readable error', async t
   assert.equal((await entityRevisions(page, 'meal')).length, 1);
 });
 
-async function openSyncPage(t) {
+async function openSyncPage(t, { now } = {}) {
   const uid = `regression-${randomUUID()}`;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-TW' });
   t.after(() => context.close());
+  // Outbox entries use the device clock when created. Set it before the
+  // initial job and any seeded revisions so a reload cannot put them in the future.
+  if (now) await context.addInitScript(value => { Date.now = () => Date.parse(value); }, now);
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
@@ -1209,6 +1212,18 @@ async function setDisconnected(page, uid, disconnected) {
   }, disconnected);
 }
 
+// Keep exact sleep timestamps while recording. Once the device reconnects,
+// let retries reach their deadlines even if an offline upload just failed.
+async function reconnectAfterFrozenSleep(page, uid) {
+  await page.evaluate(() => {
+    const start = Date.now();
+    const elapsedAtStart = performance.now();
+    Date.now = () => start + Math.floor(performance.now() - elapsedAtStart);
+  });
+  await setDisconnected(page, uid, false);
+  await waitForPending(page, uid, 0);
+}
+
 test('sleep timer reopens offline across midnight and uploads both actual revisions on reconnect', async t => {
   const {page,uid}=await openSyncPage(t);
   await page.context().addInitScript(()=>{Date.now=()=>Date.parse('2026-11-05T00:20:00-05:00');});
@@ -1231,13 +1246,12 @@ test('sleep timer reopens offline across midnight and uploads both actual revisi
   assert.equal(revisions.length,2);
   assert.equal(local.pending.length,2);
   assert.equal(local.data.sleeps[0].actualEndMs-local.data.sleeps[0].actualStartMs,30*60000);
-  await setDisconnected(page,uid,false);
-  await waitForPending(page,uid,0);
+  await reconnectAfterFrozenSleep(page, uid);
   for(const revision of revisions)assert.deepEqual(harness.cloud(uid).get(revision.revisionId),revision);
 });
 
 test('workday association stays Monday through Tuesday sleep, offline reopening and cloud sync', async t => {
-  const {page,uid}=await openSyncPage(t);
+  const {page,uid}=await openSyncPage(t, { now: '2026-11-03T12:00:00-05:00' });
   await page.evaluate(async uid=>{
     const repo=new __ontimeTest.Repository(uid);
     try{
@@ -1248,7 +1262,6 @@ test('workday association stays Monday through Tuesday sleep, offline reopening 
       for(const [entityType,payload] of [['session',session],['sleep',sleep]])await repo.saveEntityRevision({entityType,entityId:payload.id,payload,baseParentIds:[]});
     }finally{await repo.close();}
   },uid);
-  await page.context().addInitScript(()=>{Date.now=()=>Date.parse('2026-11-03T12:00:00-05:00');});
   await page.reload();await page.getByRole('button',{name:'睡眠',exact:true}).click();
   await waitForPending(page,uid,0);
   await setDisconnected(page,uid,true);
@@ -1265,7 +1278,7 @@ test('workday association stays Monday through Tuesday sleep, offline reopening 
   assert.equal(local.data.sleeps[0].workdayDate,'2026-11-02');
   assert.equal(local.data.sleeps[0].actualEndMs-local.data.sleeps[0].actualStartMs,8*3600000);
   assert.equal(local.pending.length,2);
-  await setDisconnected(page,uid,false);await waitForPending(page,uid,0);
+  await reconnectAfterFrozenSleep(page, uid);
   for(const revision of revisions)assert.deepEqual(harness.cloud(uid).get(revision.revisionId),revision);
 });
 
