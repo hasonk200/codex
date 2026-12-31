@@ -1212,6 +1212,18 @@ async function setDisconnected(page, uid, disconnected) {
   }, disconnected);
 }
 
+// Keep exact sleep timestamps while recording. Once the device reconnects,
+// let retries reach their deadlines even if an offline upload just failed.
+async function reconnectAfterFrozenSleep(page, uid) {
+  await page.evaluate(() => {
+    const start = Date.now();
+    const elapsedAtStart = performance.now();
+    Date.now = () => start + Math.floor(performance.now() - elapsedAtStart);
+  });
+  await setDisconnected(page, uid, false);
+  await waitForPending(page, uid, 0);
+}
+
 test('sleep timer reopens offline across midnight and uploads both actual revisions on reconnect', async t => {
   const {page,uid}=await openSyncPage(t);
   await page.context().addInitScript(()=>{Date.now=()=>Date.parse('2026-11-05T00:20:00-05:00');});
@@ -1234,8 +1246,7 @@ test('sleep timer reopens offline across midnight and uploads both actual revisi
   assert.equal(revisions.length,2);
   assert.equal(local.pending.length,2);
   assert.equal(local.data.sleeps[0].actualEndMs-local.data.sleeps[0].actualStartMs,30*60000);
-  await setDisconnected(page,uid,false);
-  await waitForPending(page,uid,0);
+  await reconnectAfterFrozenSleep(page, uid);
   for(const revision of revisions)assert.deepEqual(harness.cloud(uid).get(revision.revisionId),revision);
 });
 
@@ -1267,7 +1278,7 @@ test('workday association stays Monday through Tuesday sleep, offline reopening 
   assert.equal(local.data.sleeps[0].workdayDate,'2026-11-02');
   assert.equal(local.data.sleeps[0].actualEndMs-local.data.sleeps[0].actualStartMs,8*3600000);
   assert.equal(local.pending.length,2);
-  await setDisconnected(page,uid,false);await waitForPending(page,uid,0);
+  await reconnectAfterFrozenSleep(page, uid);
   for(const revision of revisions)assert.deepEqual(harness.cloud(uid).get(revision.revisionId),revision);
 });
 
